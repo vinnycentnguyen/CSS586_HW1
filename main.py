@@ -8,6 +8,7 @@ from sklearn.metrics import (
     accuracy_score,
     auc,
     f1_score,
+    roc_auc_score,
     roc_curve,
 )
 from sklearn.model_selection import GridSearchCV, train_test_split
@@ -62,10 +63,13 @@ def evaluate(model, name, X_te, y_te, y_te_bin, classes, train_time):
     y_proba = model.predict_proba(X_te)
     acc = accuracy_score(y_te, y_pred)
     f1 = f1_score(y_te, y_pred, average="macro")
-    print(f"{name}: train {train_time:.2f}s | acc {acc:.4f} | F1 {f1:.4f}")
+    auc_macro = roc_auc_score(y_te_bin, y_proba, average="macro", multi_class="ovr")
+    print(f"{name}: train {train_time:.2f}s | acc {acc:.4f} | F1 {f1:.4f} | AUC {auc_macro:.4f}")
     plot_training(model.named_steps["mlp"], f"{name} — loss & val acc")
     plot_confusion(y_te, y_pred, f"{name} — confusion matrix")
     plot_roc(y_te_bin, y_proba, classes, f"{name} — ROC (one-vs-rest)")
+    return {"name": name, "train_time": train_time, "accuracy": acc,
+            "f1_macro": f1, "auc_macro": auc_macro}
 
 
 # train one config and time it
@@ -74,7 +78,7 @@ def run_config(name, params, X_tr, y_tr, X_te, y_te, y_te_bin, classes):
     model = make_pipeline(**params)
     t0 = time.time()
     model.fit(X_tr, y_tr)
-    evaluate(model, name, X_te, y_te, y_te_bin, classes, time.time() - t0)
+    return evaluate(model, name, X_te, y_te, y_te_bin, classes, time.time() - t0)
 
 
 # load USPS
@@ -110,8 +114,9 @@ print("Best score:", grid.best_score_)
 print("Best params:", grid.best_params_)
 print("Test score:", grid.score(X_test, y_test))
 
-evaluate(grid.best_estimator_, "grid_best", X_test, y_test, y_test_bin,
-         classes, grid_time)
+results = []
+results.append(evaluate(grid.best_estimator_, "grid_best", X_test, y_test,
+                        y_test_bin, classes, grid_time))
 
 
 # 3 configs to experiment
@@ -143,4 +148,16 @@ configs = {
 }
 
 for name, params in configs.items():
-    run_config(name, params, X_train, y_train, X_test, y_test, y_test_bin, classes)
+    results.append(run_config(name, params, X_train, y_train,
+                              X_test, y_test, y_test_bin, classes))
+
+# summary table + winner
+print("\n=== summary ===")
+print(f"{'name':<12} {'train_s':>8} {'acc':>8} {'F1':>8} {'AUC':>8}")
+for r in results:
+    print(f"{r['name']:<12} {r['train_time']:>8.2f} {r['accuracy']:>8.4f} "
+          f"{r['f1_macro']:>8.4f} {r['auc_macro']:>8.4f}")
+best = max(results, key=lambda r: r["f1_macro"])
+print(f"\nbest by F1 (macro): {best['name']} — F1 {best['f1_macro']:.4f}, "
+      f"acc {best['accuracy']:.4f}, AUC {best['auc_macro']:.4f}, "
+      f"trained in {best['train_time']:.2f}s")
